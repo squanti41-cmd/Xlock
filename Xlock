@@ -1,0 +1,311 @@
+-- Da Hood Mobile Hub v10 - RICKWARE STYLE GUI
+-- Small, Fixed Position, Toggle Hide/Show (No Drag)
+-- Toggle with Insert key or tap "X" button
+-- Looks like RickWare.cc (Dark sidebar + main panel)
+
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local Workspace = game:GetService("Workspace")
+local Camera = Workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- Variables
+local AimLockEnabled = false
+local SilentAimEnabled = false
+local TriggerBotEnabled = false
+local ESPEnabled = false
+local FOVRadius = 120
+local TriggerDelay = 100
+local Prediction = 0.127227
+local AimPart = "Head"
+local TargetPlayer = nil
+local LastTriggerTime = 0
+local GuiOpen = true  -- Start open
+
+-- FOV Circles
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Color = Color3.fromRGB(0, 162, 255)
+FOVCircle.Thickness = 2
+FOVCircle.Radius = FOVRadius
+FOVCircle.Filled = false
+FOVCircle.Transparency = 0.7
+
+local TriggerCircle = Drawing.new("Circle")
+TriggerCircle.Color = Color3.fromRGB(255, 0, 0)
+TriggerCircle.Thickness = 2
+TriggerCircle.Radius = 80
+TriggerCircle.Filled = false
+TriggerCircle.Transparency = 0.8
+
+RunService.RenderStepped:Connect(function()
+   local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+   FOVCircle.Position = center
+   FOVCircle.Radius = FOVRadius
+   FOVCircle.Visible = AimLockEnabled
+   TriggerCircle.Position = center
+   TriggerCircle.Visible = TriggerBotEnabled
+end)
+
+-- ESP (simple boxes + names)
+local ESPBoxes = {}
+local function CreateESP(p)
+   if p == LocalPlayer then return end
+   local box = Drawing.new("Square")
+   box.Thickness = 2
+   box.Filled = false
+   box.Transparency = 1
+   local name = Drawing.new("Text")
+   name.Size = 14
+   name.Center = true
+   name.Outline = true
+   ESPBoxes[p] = {box = box, name = name}
+end
+for _,p in pairs(Players:GetPlayers()) do CreateESP(p) end
+Players.PlayerAdded:Connect(CreateESP)
+Players.PlayerRemoving:Connect(function(p)
+   if ESPBoxes[p] then ESPBoxes[p].box:Remove() ESPBoxes[p].name:Remove() end
+end)
+
+RunService.RenderStepped:Connect(function()
+   if not ESPEnabled then return end
+   for p, esp in pairs(ESPBoxes) do
+      if p.Character and p.Character:FindFirstChild("HumanoidRootPart") and p.Character.Humanoid.Health > 0 then
+         local root = p.Character.HumanoidRootPart
+         local head = p.Character:FindFirstChild("Head")
+         if head then
+            local headPos, onScreen = Camera:WorldToViewportPoint(head.Position + Vector3.new(0,0.5,0))
+            local footPos = Camera:WorldToViewportPoint(root.Position - Vector3.new(0,3,0))
+            if onScreen then
+               local height = math.abs(headPos.Y - footPos.Y)
+               esp.box.Size = Vector2.new(height * 0.6, height)
+               esp.box.Position = Vector2.new(headPos.X - esp.box.Size.X/2, headPos.Y)
+               esp.box.Visible = true
+               esp.box.Color = Color3.fromRGB(0,255,0)
+               esp.name.Text = p.Name
+               esp.name.Position = Vector2.new(headPos.X, headPos.Y - 20)
+               esp.name.Visible = true
+            else
+               esp.box.Visible = false
+               esp.name.Visible = false
+            end
+         end
+      else
+         esp.box.Visible = false
+         esp.name.Visible = false
+      end
+   end
+end)
+
+-- Prediction
+local function GetPred(part)
+   return part.Position + part.AssemblyLinearVelocity * Prediction
+end
+
+-- Silent Aim
+local mt = getrawmetatable(game)
+local old = mt.__namecall
+setreadonly(mt, false)
+mt.__namecall = newcclosure(function(self, ...)
+   local args = {...}
+   if getnamecallmethod() == "FireServer" and SilentAimEnabled and self.Name == "RE" and args[2] == "ShootGun" then
+      local tgt = GetClosestTarget()
+      if tgt and tgt.Character and tgt.Character:FindFirstChild(AimPart) then
+         args[3] = GetPred(tgt.Character[AimPart])
+      end
+   end
+   return old(self, unpack(args))
+end)
+setreadonly(mt, true)
+
+-- Get Closest
+local function GetClosestTarget()
+   local closest = nil
+   local shortest = FOVRadius
+   local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+   for _, p in pairs(Players:GetPlayers()) do
+      if p ~= LocalPlayer and p.Character and p.Character:FindFirstChild(AimPart) and p.Character.Humanoid.Health > 0 then
+         local pos, onScreen = Camera:WorldToViewportPoint(p.Character[AimPart].Position)
+         if onScreen then
+            local dist = (Vector2.new(pos.X, pos.Y) - center).Magnitude
+            if dist < shortest then
+               closest = p
+               shortest = dist
+            end
+         end
+      end
+   end
+   return closest
+end
+
+-- Trigger Bot
+local function DoTrigger()
+   if not TriggerBotEnabled or tick()*1000 - LastTriggerTime < TriggerDelay then return end
+   local tgt = GetClosestTarget()
+   if tgt then
+      local gun = LocalPlayer.Character:FindFirstChildOfClass("Tool") or LocalPlayer.Backpack:FindFirstChildOfClass("Tool")
+      if gun and gun:FindFirstChild("Remote") then
+         gun.Remote:FireServer("ShootGun", gun.Handle.Position, GetPred(tgt.Character[AimPart]))
+         LastTriggerTime = tick()*1000
+      end
+   end
+end
+
+RunService.Heartbeat:Connect(function()
+   local tgt = GetClosestTarget()
+   if tgt and AimLockEnabled then
+      Camera.CFrame = Camera.CFrame:Lerp(CFrame.lookAt(Camera.CFrame.Position, GetPred(tgt.Character[AimPart])), 0.25)
+   end
+   DoTrigger()
+end)
+
+-- GUI - RickWare Style (Small, Fixed Left Side)
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "RickWareStyle"
+Gui.Parent = game.CoreGui
+Gui.ResetOnSpawn = false
+
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 60, 1, 0)
+Sidebar.Position = UDim2.new(0, 0, 0, 0)
+Sidebar.BackgroundColor3 = Color3.fromRGB(10, 10, 20)
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = Gui
+
+local MainPanel = Instance.new("Frame")
+MainPanel.Size = UDim2.new(0, 280, 0, 400)
+MainPanel.Position = UDim2.new(0, 60, 0.5, -200)
+MainPanel.BackgroundColor3 = Color3.fromRGB(15, 15, 30)
+MainPanel.BorderSizePixel = 0
+MainPanel.Visible = true
+MainPanel.Parent = Gui
+
+local Corner = Instance.new("UICorner")
+Corner.CornerRadius = UDim.new(0, 8)
+Corner.Parent = MainPanel
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1,0,0,50)
+Title.BackgroundTransparency = 1
+Title.Text = "Da Hood Hub"
+Title.TextColor3 = Color3.fromRGB(0, 255, 255)
+Title.TextScaled = true
+Title.Font = Enum.Font.GothamBold
+Title.Parent = MainPanel
+
+-- Simple Toggle Function
+local yPos = 60
+local function AddToggle(name, callback)
+   local btn = Instance.new("TextButton")
+   btn.Size = UDim2.new(0.9,0,0,40)
+   btn.Position = UDim2.new(0.05,0,0,yPos)
+   btn.BackgroundColor3 = Color3.fromRGB(30,30,60)
+   btn.Text = name .. ": OFF"
+   btn.TextColor3 = Color3.fromRGB(255,255,255)
+   btn.TextScaled = true
+   btn.Parent = MainPanel
+   local c = Instance.new("UICorner", btn); c.CornerRadius = UDim.new(0,8)
+   btn.MouseButton1Click:Connect(function()
+      local state = callback()
+      btn.Text = name .. ": " .. (state and "ON" or "OFF")
+      btn.BackgroundColor3 = state and Color3.fromRGB(0,150,0) or Color3.fromRGB(30,30,60)
+   end)
+   yPos = yPos + 50
+end
+
+-- Value Adjust (tap +0.01 for pred, +10 for others)
+local function AddAdjust(name, default, step, formatStr, callback)
+   local btn = Instance.new("TextButton")
+   btn.Size = UDim2.new(0.9,0,0,40)
+   btn.Position = UDim2.new(0.05,0,0,yPos)
+   btn.BackgroundColor3 = Color3.fromRGB(50,50,100)
+   btn.Text = name .. ": " .. string.format(formatStr, default)
+   btn.TextColor3 = Color3.fromRGB(255,255,255)
+   btn.TextScaled = true
+   btn.Parent = MainPanel
+   local c = Instance.new("UICorner", btn); c.CornerRadius = UDim.new(0,8)
+   local val = default
+   btn.MouseButton1Click:Connect(function()
+      val = val + step
+      btn.Text = name .. ": " .. string.format(formatStr, val)
+      callback(val)
+   end)
+   yPos = yPos + 50
+end
+
+AddToggle("Silent Aim / Cam Lock", function()
+   AimLockEnabled = not AimLockEnabled
+   SilentAimEnabled = AimLockEnabled
+   return AimLockEnabled
+end)
+
+AddToggle("Trigger Bot", function()
+   TriggerBotEnabled = not TriggerBotEnabled
+   return TriggerBotEnabled
+end)
+
+AddToggle("ESP", function()
+   ESPEnabled = not ESPEnabled
+   return ESPEnabled
+end)
+
+AddAdjust("FOV", 120, 10, "%.0f", function(v) FOVRadius = v end)
+AddAdjust("Trigger Delay ms", 100, 25, "%.0f", function(v) TriggerDelay = v end)
+AddAdjust("Prediction", 0.127227, 0.001, "%.6f", function(v) Prediction = v end)
+
+-- Part Switch
+local partBtn = Instance.new("TextButton")
+partBtn.Size = UDim2.new(0.9,0,0,40)
+partBtn.Position = UDim2.new(0.05,0,0,yPos)
+partBtn.BackgroundColor3 = Color3.fromRGB(100,50,100)
+partBtn.Text = "Part: Head"
+partBtn.TextColor3 = Color3.fromRGB(255,255,255)
+partBtn.TextScaled = true
+partBtn.Parent = MainPanel
+local pc = Instance.new("UICorner", partBtn); pc.CornerRadius = UDim.new(0,8)
+local parts = {"Head", "UpperTorso", "HumanoidRootPart"}
+local idx = 1
+partBtn.MouseButton1Click:Connect(function()
+   idx = idx + 1 if idx > #parts then idx = 1 end
+   AimPart = parts[idx]
+   partBtn.Text = "Part: " .. AimPart
+end)
+
+-- Close / Open Button (top right X)
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0,30,0,30)
+CloseBtn.Position = UDim2.new(1,-35,0,10)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(255,0,0)
+CloseBtn.Text = "X"
+CloseBtn.TextColor3 = Color3.fromRGB(255,255,255)
+CloseBtn.TextScaled = true
+CloseBtn.Parent = MainPanel
+local cc = Instance.new("UICorner", CloseBtn); cc.CornerRadius = UDim.new(0,8)
+
+-- Toggle GUI visibility (re-inject to "close")
+CloseBtn.MouseButton1Click:Connect(function()
+   GuiOpen = not GuiOpen
+   MainPanel.Visible = GuiOpen
+   if GuiOpen then
+      CloseBtn.Text = "X"
+   else
+      CloseBtn.Text = ">"
+   end
+end)
+
+-- Key toggle (Insert)
+UserInputService.InputBegan:Connect(function(input)
+   if input.KeyCode == Enum.KeyCode.Insert then
+      GuiOpen = not GuiOpen
+      MainPanel.Visible = GuiOpen
+   end
+end)
+
+-- Notification
+game.StarterGui:SetCore("SendNotification", {
+   Title = "RickWare Style Hub";
+   Text = "Small fixed GUI • Press Insert or tap X/> to hide/show";
+   Duration = 6;
+})
